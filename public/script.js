@@ -2233,22 +2233,29 @@ if (response.ok) {
     // INSTANT edit save with real-time updates
     async saveEditInstantly() {
         if (!this.editingNote) return;
-        
+
         const content = document.getElementById('edit-textarea').value.trim();
         if (!content) return;
 
+        // Capture the note id BEFORE cancelEdit() clears this.editingNote,
+        // otherwise the PUT below goes to /api/notes/null and fails (404).
+        const noteId = this.editingNote;
+
         // Close modal INSTANTLY
         this.cancelEdit();
-        
+
         // Update server - real-time will handle other users
         try {
-            await fetch(`/api/notes/${this.editingNote}`, {
+            const res = await fetch(`/api/notes/${noteId}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ content })
             });
-            
-            console.log('✅ Note edited - real-time update will refresh other users');
+            if (!res.ok) {
+                console.error('Failed to save edit: HTTP ' + res.status);
+            } else {
+                console.log('✅ Note edited - real-time update will refresh other users');
+            }
         } catch (error) {
             console.error('Failed to save edit:', error);
         }
