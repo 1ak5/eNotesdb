@@ -103,6 +103,34 @@ const connectDB = async () => {
       useUnifiedTopology: true
     });
     console.log('MongoDB Connected: ' + conn.connection.host);
+
+    // ─── Fix stale unique index on users.email ───
+    // A previous schema made email unique. Because email is optional, accounts
+    // without an email store null, and a plain unique index only allows ONE
+    // null — so every registration after the first email-less one failed with
+    // "E11000 duplicate key error ... index: email_1 dup key: { email: null }".
+    // Drop it and recreate as a PARTIAL unique index that only enforces
+    // uniqueness for real string emails (many nulls/missing are allowed).
+    try {
+      const users = mongoose.connection.db.collection('users');
+      try { await users.dropIndex('email_1'); console.log('Dropped stale users.email_1 index'); }
+      catch (e) { /* index may not exist — fine */ }
+      try {
+        await users.createIndex(
+          { email: 1 },
+          { unique: true, partialFilterExpression: { email: { $type: 'string' } }, name: 'email_1' }
+        );
+        console.log('Ensured partial unique index users.email_1');
+      } catch (e) {
+        // If existing data has duplicate real emails, fall back to a plain
+        // (non-unique) index so registrations are never blocked.
+        console.error('Partial unique email index failed, creating non-unique:', e.message);
+        try { await users.createIndex({ email: 1 }, { name: 'email_1' }); }
+        catch (e2) { console.error('Email index fallback failed:', e2.message); }
+      }
+    } catch (e) {
+      console.error('Failed to fix users.email index:', e.message);
+    }
   } catch (error) {
     console.error('MongoDB connection error:', error.message);
     if (error.message.includes('ECONNREFUSED')) {
@@ -324,11 +352,20 @@ app.post('/api/register', async (req, res) => {
       cleanEmail = email.trim().toLowerCase();
     }
 
-    const user = new User({ username: username.trim(), pin, email: cleanEmail });
+    // Don't persist an explicit null — leave the field unset so it isn't
+    // counted by the (partial) unique index on email.
+    const user = new User({ username: username.trim(), pin });
+    if (cleanEmail) user.email = cleanEmail;
     await user.save();
     req.session.userId = user._id;
-    res.json({ success: true, userId: user._id, email: user.email });
-  } catch (error) { res.status(500).json({ error: error.message }); }
+    res.json({ success: true, userId: user._id, email: user.email || null });
+  } catch (error) {
+    if (error && error.code === 11000) {
+      // Duplicate key — almost always the username.
+      return res.status(400).json({ error: 'Username already exists' });
+    }
+    res.status(500).json({ error: error.message });
+  }
 });
 
 app.post('/api/login', async (req, res) => {
