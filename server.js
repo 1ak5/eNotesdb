@@ -131,6 +131,38 @@ const connectDB = async () => {
     } catch (e) {
       console.error('Failed to fix users.email index:', e.message);
     }
+
+    // ─── Remove duplicate image records ───
+    // Older syncs created two server rows for the same uploaded image (double
+    // upload race). The Flutter app dedupes these locally, but the website
+    // renders every server row, so duplicates showed up there. Collapse rows
+    // that share (userId, fileName, section, createdAt), keeping one.
+    try {
+      const dupGroups = await mongoose.connection.db.collection('images').aggregate([
+        { $match: { createdAt: { $ne: null } } },
+        {
+          $group: {
+            _id: { u: '$userId', f: '$fileName', s: '$section', c: '$createdAt' },
+            ids: { $push: '$_id' },
+            n: { $sum: 1 }
+          }
+        },
+        { $match: { n: { $gt: 1 } } }
+      ]).toArray();
+
+      let removed = 0;
+      for (const g of dupGroups) {
+        const del = g.ids.slice(1); // keep the first, drop the rest
+        if (del.length) {
+          const r = await mongoose.connection.db.collection('images')
+            .deleteMany({ _id: { $in: del } });
+          removed += r.deletedCount;
+        }
+      }
+      if (removed > 0) console.log('Removed ' + removed + ' duplicate image record(s)');
+    } catch (e) {
+      console.error('Duplicate image cleanup failed:', e.message);
+    }
   } catch (error) {
     console.error('MongoDB connection error:', error.message);
     if (error.message.includes('ECONNREFUSED')) {

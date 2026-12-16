@@ -2401,6 +2401,17 @@ if (response.ok) {
       if (!res.ok) throw new Error('Failed to load images');
       let images = await res.json();
 
+      // Defensive dedupe: collapse rows that are the same image (same file,
+      // section and createdAt) so a stray duplicate server record can never
+      // render twice on the website.
+      const seenImgKeys = new Set();
+      images = images.filter(img => {
+        const key = `${img.fileName}|${img.section}|${new Date(img.createdAt).getTime()}`;
+        if (seenImgKeys.has(key)) return false;
+        seenImgKeys.add(key);
+        return true;
+      });
+
       // Filter by folder
       if (this.currentImageFolder) {
         images = images.filter(img => {
@@ -2919,6 +2930,7 @@ if (response.ok) {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
+          clientId: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()),
           cloudUrl,
           fileName: file.name,
           section,
