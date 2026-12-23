@@ -293,6 +293,9 @@ async checkSessionAndLoadInitial() {
                 document.getElementById('username-display').textContent = `Hi ${data.username}`;
             }
             
+            // Silent auto-login: reveal the app screen for a valid session
+            this.showApp();
+
             // Initialize socket INSTANTLY and start loading regular section
             this.initializeSocket();
             this.ultraFastLoad();
